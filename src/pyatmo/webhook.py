@@ -426,6 +426,17 @@ async def process_webhook(
     home = account.homes.get(home_id) if home_id else None
     # `raw` is documented as the caller's dict, not the lifted copy.
     events = [replace(e, raw=original) for e in build_webhook_events(payload, home)]
+    pressed = next(
+        (e for e in events if e.event_type == EVENT_TYPE_REMOTE_PRESSED), None
+    )
+    if pressed is not None and pressed.device_id is not None and home is not None:
+        # Netatmo may deliver both pushes twice: one played scenario is one press.
+        sequence_id, _ = home.played_scenarios[pressed.device_id]
+        home.played_scenarios[pressed.device_id] = (sequence_id, None)
+        # A remote press is merged like any module state, and also an event.
+        result = replace(
+            result, event_type=EVENT_TYPE_REMOTE_PRESSED, kind=WebhookKind.EVENT
+        )
     return replace(result, events=events)
 
 
@@ -500,16 +511,11 @@ async def _process_device_event(
         # merely skipped, e.g. a camera) means the consumer should re-fetch
         # topology.
         refresh_scope = _topology_if_unresolved(unresolved)
-        # A remote press is merged like any module state, and also an event.
-        pressed = modules_event_type is None and any(
-            _remote_press_scenario(home, payload, extra, str_or_none(module.get("id")))
-            for module in modules
-        )
         return WebhookResult(
             home_id,
             modules_event_type,
             WEBHOOK_DEVICE_EVENT,
-            WebhookKind.EVENT if pressed else WebhookKind.STATE,
+            WebhookKind.STATE,
             touched_ids=touched,
             refresh_scope=refresh_scope,
         )
@@ -557,16 +563,13 @@ def _remember_played_scenario(
 ) -> None:
     """Keep the scenario a gateway just played, keyed by its sequence_id."""
     device_id = str_or_none(payload.get("device_id"))
-    sequence_id = extra.get("sequence_id")
-    scenario = next(
-        (str_or_none(module.get("scenario")) for module in modules),
-        None,
-    )
-    if home is None or device_id is None or scenario is None:
+    sequence_id = number_or_none(extra.get("sequence_id"))
+    scenario = str_or_none(modules[0].get("scenario"))
+    if home is None or device_id is None or sequence_id is None or scenario is None:
         return
-    if not isinstance(sequence_id, int) or isinstance(sequence_id, bool):
-        return
-    home.played_scenarios[device_id] = (sequence_id, scenario)
+    # A redelivered scenario must not re-arm a press already reported.
+    if home.played_scenarios.get(device_id, (None, None))[0] != sequence_id:
+        home.played_scenarios[device_id] = (sequence_id, scenario)
 
 
 def _remote_press_scenario(
@@ -581,7 +584,8 @@ def _remote_press_scenario(
     state, which does not tell which button was pressed. The gateway sends the
     scenario_play_event first, under the same sequence_id; that is where the
     button comes from. The same scenario started from the app carries no remote
-    module, and a remote entry without a matching scenario is not a press.
+    module, and a remote entry without a matching scenario is not a press. Nor is
+    one that arrives before its scenario: Netatmo does not guarantee push order.
     """
     if home is None or module_id is None:
         return None

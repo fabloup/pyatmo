@@ -119,7 +119,9 @@ scenario each gateway played on `Home.played_scenarios`; when the remote's state
 the same `sequence_id`, the push is an `EVENT` whose event for the remote has
 `event_type="remote_pressed"` and that `scenario`. A long press sends the same pushes as a short
 one. The same scenario started from the app (`source: netcom`) carries no remote module, so it is
-not a press, and neither is a remote state without a matching scenario.
+not a press, and neither is a remote state without a matching scenario. A press is reported once,
+even when Netatmo delivers both pushes twice. Netatmo does not guarantee push order: if the
+remote's state arrives before its scenario, the press is not reported.
 
 `WebhookEvent` and `WebhookResult` are `frozen=True` but **not hashable** (`raw`, `touched_ids`,
 `events` are mutable, so `hash()` raises `TypeError`). Compare by value; never use them

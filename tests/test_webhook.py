@@ -1586,11 +1586,27 @@ async def test_process_webhook_remote_press_takes_scenario_by_sequence_id(
     result = await process_webhook(async_account, _remote_state_payload(5912))
 
     assert result.kind is WebhookKind.EVENT
+    assert result.event_type == "remote_pressed"
     assert result.touched_ids == [remote_id]
     assert len(result.events) == 1
     assert result.events[0].event_type == "remote_pressed"
     assert result.events[0].module_id == remote_id
     assert result.events[0].scenario == scenario
+
+
+async def test_process_webhook_remote_press_delivered_twice_is_one_press(async_account):
+    """Netatmo may deliver both pushes a second time: still one press."""
+    pushes = [_scenario_play_payload(5912, "home"), _remote_state_payload(5912)] * 2
+
+    results = [await process_webhook(async_account, push) for push in pushes]
+
+    assert [result.kind for result in results] == [
+        WebhookKind.STATE,
+        WebhookKind.EVENT,
+        WebhookKind.STATE,
+        WebhookKind.STATE,
+    ]
+    assert results[3].events[0].event_type is None
 
 
 async def test_process_webhook_remote_state_without_its_scenario_is_not_a_press(
