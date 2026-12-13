@@ -14,6 +14,7 @@ from pyatmo.modules.device_types import DeviceCategory
 from pyatmo.room import Room
 from pyatmo.webhook import (
     _ROOM_SETPOINT_KEYS,
+    PLAYED_SCENARIOS_KEPT,
     LifecycleStatus,
     RefreshScope,
     WebhookEvent,
@@ -1662,6 +1663,30 @@ async def test_process_webhook_two_remotes_in_one_push_are_not_a_press(async_acc
 
     assert result.kind is WebhookKind.STATE
     assert [event.event_type for event in result.events] == [None, None]
+
+
+async def test_process_webhook_scenario_kept_only_for_last_scenarios(async_account):
+    """Only the last PLAYED_SCENARIOS_KEPT scenarios of a gateway can match a press."""
+    first, last = 7000, 7000 + PLAYED_SCENARIOS_KEPT
+    pushes = [
+        _scenario_play_payload(sequence_id, "home")
+        for sequence_id in range(first, last + 1)
+    ]
+
+    assert await _pressed(async_account, pushes) == []
+    assert await _pressed(async_account, [_remote_state_payload(first)]) == []
+    assert await _pressed(async_account, [_remote_state_payload(last)]) == ["home"]
+
+
+async def test_process_webhook_scenario_from_unknown_device_is_not_kept(async_account):
+    """A scenario_play_event naming a device the home does not have is not kept."""
+    home = async_account.homes["91763b24c43d3e344f424e8b"]
+    forged = _scenario_play_payload(5912, "home")
+    forged["device_id"] = "00:00:00:00:00:00"
+
+    await process_webhook(async_account, forged)
+
+    assert home.played_scenarios == {}
 
 
 async def test_process_webhook_remote_state_without_its_scenario_is_not_a_press(

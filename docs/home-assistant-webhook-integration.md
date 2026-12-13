@@ -122,7 +122,8 @@ remotes for the same scenario, there is no way to tell which one was pressed, so
 one. The same scenario started from the app (`source: netcom`) carries no remote module, so it is
 not a press, and neither is a remote state without a matching scenario. A press is reported once,
 even when Netatmo delivers both pushes twice, also after other scenarios were played meanwhile. Netatmo does not guarantee push order: if the
-remote's state arrives before its scenario, the press is not reported.
+remote's state arrives before its scenario, the press is not reported, or only late if Netatmo
+redelivers the remote's state after the scenario.
 
 `WebhookEvent` and `WebhookResult` are `frozen=True` but **not hashable** (`raw`, `touched_ids`,
 `events` are mutable, so `hash()` raises `TypeError`). Compare by value; never use them

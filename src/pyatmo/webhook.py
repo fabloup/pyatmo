@@ -585,6 +585,9 @@ def _remember_played_scenario(
     scenario = str_or_none(modules[0].get("scenario"))
     if home is None or device_id is None or sequence_id is None or scenario is None:
         return
+    # The device_id comes from a public endpoint: one entry per real module only.
+    if device_id not in home.modules:
+        return
     played = home.played_scenarios.setdefault(device_id, {})
     # A redelivered scenario must not re-arm a press already reported.
     if sequence_id in played:
