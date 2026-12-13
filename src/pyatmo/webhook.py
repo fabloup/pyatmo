@@ -43,6 +43,9 @@ EVENT_TYPE_HEATING_POWER_REQUEST_EVENT = "heating_power_request_event"
 EVENT_TYPE_SCENARIO_PLAY_EVENT = "scenario_play_event"
 # Not a Netatmo event type: pyatmo reports a remote control press under it.
 EVENT_TYPE_REMOTE_PRESSED = "remote_pressed"
+# Scenarios kept per gateway to match remote presses. Netatmo redelivers a push
+# 11 to 37 s later, far fewer scenarios than this in practice.
+PLAYED_SCENARIOS_KEPT = 8
 
 # device_event energy `event_type`s with a known merge; anything else with a
 # resolved type (e.g. diagnosis_event) is surfaced as an EVENT, unmerged.
@@ -338,12 +341,22 @@ def build_webhook_events(
             or str_or_none(extra.get("event_type"))
             or str_or_none(extra.get("type"))
         )
+        presses: dict[str, str] = {}
+        for module in modules:
+            module_id = str_or_none(module.get("id"))
+            pressed = _remote_press_scenario(home, payload, extra, module_id)
+            if module_id is not None and pressed is not None:
+                presses[module_id] = pressed
+        if len(presses) > 1:
+            # One scenario is one press: it cannot tell which remote played it.
+            LOG.debug("Several remotes match one scenario, no press: %s", presses)
+            presses = {}
         events: list[WebhookEvent] = []
         for module in modules:
             module_id = str_or_none(module.get("id"))
             event_type = modules_event_type
             scenario = str_or_none(module.get("scenario"))
-            pressed = _remote_press_scenario(home, payload, extra, module_id)
+            pressed = presses.get(module_id) if module_id else None
             if event_type is None and pressed is not None:
                 event_type, scenario = EVENT_TYPE_REMOTE_PRESSED, pressed
             events.append(
@@ -429,10 +442,15 @@ async def process_webhook(
     pressed = next(
         (e for e in events if e.event_type == EVENT_TYPE_REMOTE_PRESSED), None
     )
-    if pressed is not None and pressed.device_id is not None and home is not None:
+    sequence_id = number_or_none(_extra_params(payload).get("sequence_id"))
+    if (
+        pressed is not None
+        and pressed.device_id is not None
+        and home is not None
+        and sequence_id is not None
+    ):
         # Netatmo may deliver both pushes twice: one played scenario is one press.
-        sequence_id, _ = home.played_scenarios[pressed.device_id]
-        home.played_scenarios[pressed.device_id] = (sequence_id, None)
+        home.played_scenarios[pressed.device_id][sequence_id] = None
         # A remote press is merged like any module state, and also an event.
         result = replace(
             result, event_type=EVENT_TYPE_REMOTE_PRESSED, kind=WebhookKind.EVENT
@@ -561,15 +579,19 @@ def _remember_played_scenario(
     extra: dict[str, Any],
     modules: list[dict[str, Any]],
 ) -> None:
-    """Keep the scenario a gateway just played, keyed by its sequence_id."""
+    """Keep the scenario a gateway just played, with its sequence_id."""
     device_id = str_or_none(payload.get("device_id"))
     sequence_id = number_or_none(extra.get("sequence_id"))
     scenario = str_or_none(modules[0].get("scenario"))
     if home is None or device_id is None or sequence_id is None or scenario is None:
         return
+    played = home.played_scenarios.setdefault(device_id, {})
     # A redelivered scenario must not re-arm a press already reported.
-    if home.played_scenarios.get(device_id, (None, None))[0] != sequence_id:
-        home.played_scenarios[device_id] = (sequence_id, scenario)
+    if sequence_id in played:
+        return
+    played[sequence_id] = scenario
+    while len(played) > PLAYED_SCENARIOS_KEPT:
+        del played[next(iter(played))]
 
 
 def _remote_press_scenario(
@@ -593,10 +615,10 @@ def _remote_press_scenario(
     if getattr(module, "device_category", None) != DeviceCategory.remote:
         return None
     device_id = str_or_none(payload.get("device_id"))
-    played = home.played_scenarios.get(device_id) if device_id else None
-    if played is None or played[0] != extra.get("sequence_id"):
+    sequence_id = number_or_none(extra.get("sequence_id"))
+    if device_id is None or sequence_id is None:
         return None
-    return played[1]
+    return home.played_scenarios.get(device_id, {}).get(sequence_id)
 
 
 def _merge_device_energy_event(

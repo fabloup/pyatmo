@@ -101,10 +101,10 @@ class Home:
         # Room ids seen in /homestatus that the topology never declared. Tracked
         # so each one is reported once instead of on every poll; see Home.update.
         self._unknown_room_ids: set[str] = set()
-        # Last scenario each gateway played, as (sequence_id, scenario), so a
-        # remote control press can be matched with it; the scenario is None once
-        # a press used it. See webhook.py.
-        self.played_scenarios: dict[str, tuple[float, str | None]] = {}
+        # Last scenarios each gateway played, by sequence_id, so a remote control
+        # press can be matched with its own; None once a press used it. See
+        # webhook.py.
+        self.played_scenarios: dict[str, dict[float, str | None]] = {}
 
         self.temperature_control_mode = get_temperature_control_mode(
             raw_data.get("temperature_control_mode"),

@@ -115,12 +115,13 @@ remote control press played.
 NLT remote (`DeviceCategory.remote`). Each press sends two `device_event` pushes with the same
 `sequence_id`: first a `scenario_play_event` on the gateway (`scenario: home` or `away`), then
 the remote's own state, which does not tell which button was pressed. pyatmo keeps the last
-scenario each gateway played on `Home.played_scenarios`; when the remote's state follows under
-the same `sequence_id`, the push is an `EVENT` whose event for the remote has
-`event_type="remote_pressed"` and that `scenario`. A long press sends the same pushes as a short
+scenarios each gateway played on `Home.played_scenarios`, by `sequence_id`; when the remote's
+state follows under the same `sequence_id`, the push is an `EVENT` whose event for the remote has
+`event_type="remote_pressed"` and that `scenario`. If one push carries the state of several
+remotes for the same scenario, there is no way to tell which one was pressed, so none is. A long press sends the same pushes as a short
 one. The same scenario started from the app (`source: netcom`) carries no remote module, so it is
 not a press, and neither is a remote state without a matching scenario. A press is reported once,
-even when Netatmo delivers both pushes twice. Netatmo does not guarantee push order: if the
+even when Netatmo delivers both pushes twice, also after other scenarios were played meanwhile. Netatmo does not guarantee push order: if the
 remote's state arrives before its scenario, the press is not reported.
 
 `WebhookEvent` and `WebhookResult` are `frozen=True` but **not hashable** (`raw`, `touched_ids`,

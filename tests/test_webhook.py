@@ -10,6 +10,7 @@ import pytest
 
 import pyatmo
 from pyatmo.helpers import number_or_none, str_or_none
+from pyatmo.modules.device_types import DeviceCategory
 from pyatmo.room import Room
 from pyatmo.webhook import (
     _ROOM_SETPOINT_KEYS,
@@ -1607,6 +1608,60 @@ async def test_process_webhook_remote_press_delivered_twice_is_one_press(async_a
         WebhookKind.STATE,
     ]
     assert results[3].events[0].event_type is None
+
+
+async def _pressed(account, pushes):
+    """Scenarios of the remote presses the pushes are reported as, in order."""
+    return [
+        event.scenario
+        for push in pushes
+        for event in (await process_webhook(account, push)).events
+        if event.event_type == "remote_pressed"
+    ]
+
+
+async def test_process_webhook_remote_press_redelivered_after_another_press(
+    async_account,
+):
+    """A press redelivered after another scenario was played is still one press."""
+    pushes = [
+        _scenario_play_payload(5912, "home"),
+        _remote_state_payload(5912),
+        _scenario_play_payload(5914, "away"),
+        _remote_state_payload(5914),
+        _scenario_play_payload(5912, "home"),
+        _remote_state_payload(5912),
+    ]
+
+    assert await _pressed(async_account, pushes) == ["home", "away"]
+
+
+async def test_process_webhook_remote_press_survives_a_scenario_in_between(
+    async_account,
+):
+    """Another scenario played before the remote's state does not hide the press."""
+    pushes = [
+        _scenario_play_payload(5912, "home"),
+        _scenario_play_payload(5913, "away", "netcom"),
+        _remote_state_payload(5912),
+    ]
+
+    assert await _pressed(async_account, pushes) == ["home"]
+
+
+async def test_process_webhook_two_remotes_in_one_push_are_not_a_press(async_account):
+    """One scenario cannot tell which of two remotes in the same push played it."""
+    home = async_account.homes["91763b24c43d3e344f424e8b"]
+    other_remote_id = "12:34:56:80:00:c3:69:3e"
+    home.modules[other_remote_id].device_category = DeviceCategory.remote
+    both = _remote_state_payload(5912)
+    both["extra_params"]["modules"].append({"id": other_remote_id, "type": "NLD"})
+
+    await process_webhook(async_account, _scenario_play_payload(5912, "home"))
+    result = await process_webhook(async_account, both)
+
+    assert result.kind is WebhookKind.STATE
+    assert [event.event_type for event in result.events] == [None, None]
 
 
 async def test_process_webhook_remote_state_without_its_scenario_is_not_a_press(
