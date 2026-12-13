@@ -7,7 +7,12 @@ import pytest
 
 from pyatmo import DeviceType, modules
 from pyatmo.modules.device_types import DEVICE_CATEGORY_MAP, DeviceCategory
-from pyatmo.modules.module import DimmableMixin, ShutterMixin, SwitchMixin
+from pyatmo.modules.module import (
+    DimmableMixin,
+    RemoteControlMixin,
+    ShutterMixin,
+    SwitchMixin,
+)
 from tests.common import MockResponse, load_fixture
 
 
@@ -168,6 +173,7 @@ async def test_async_switch_NLIS_reachable_again_after_bridge_error(
         (DeviceCategory.switch, SwitchMixin),
         (DeviceCategory.dimmer, DimmableMixin),
         (DeviceCategory.shutter, ShutterMixin),
+        (DeviceCategory.remote, RemoteControlMixin),
     ],
 )
 def test_device_category_matches_module_class(category, mixin):

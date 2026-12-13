@@ -77,7 +77,7 @@ Matrix produced by running each payload shape, not read off the code:
 | `kind` | Trigger | `needs_refresh` | Your action |
 |---|---|---|---|
 | `STATE` | `set_point`, `cancel_set_point`, `setpoint_event`, `therm_mode`, `on`, `off`, `light_mode`; a `device_event` push with modules or a known energy event type | `therm_mode`: **always `STATUS`**, even though the merge succeeded. Others: `False`, unless the payload names a home, room or module that is not loaded (`TOPOLOGY`) — **for the `set_point` family this holds whenever any named room is not loaded, even if the other rooms merged**; `on`/`off` and `light_mode` name a single camera, which is either loaded (empty scope) or not (`TOPOLOGY`) | Model merged, with exceptions: camera modules in a `device_event` are skipped (no merge, no refresh). Notify subscribers **and** run any poll `refresh_scope` asks for |
-| `EVENT` | 34 types (`person`, `movement`, `smoke`, `siren_sounding`, …); an unrecognised `device_event` type | `False` | Fire the bus event; no model change |
+| `EVENT` | 34 types (`person`, `movement`, `smoke`, `siren_sounding`, …); an unrecognised `device_event` type; a remote control press (`remote_pressed`, see below) | `False` | Fire the bus event; no model change, except for a remote press, whose state is merged like a `STATE` push |
 | `TOPOLOGY_DIRTY` | `schedule` (`TOPOLOGY` + `STATUS`), `topology_changed` push (`TOPOLOGY`) | **`True`** | `async_force_update(...)` |
 | `LIFECYCLE` | `webhook_activation`, `webhook_deactivation`, `webhook_deletion`, `*-connection`, `*-disconnection`, and the bare `connection` / `disconnection` event types | see below | Track webhook state; force update on reconnect |
 | `UNKNOWN` | anything unrecognised or malformed | `False` | Debug-log and drop |
@@ -101,12 +101,25 @@ This maps **1:1 onto `NetatmoDataHandler.handle_event`** (`coordinator.py:235`),
 
 `event_type`, `push_type`, `home_id`, `module_id`, `camera_id`, `device_id`, `room_id`, `mode`,
 `boiler_status`, `person_id`, `person_name`, `is_known`, `face_url`, `sub_type`, `snapshot_url`,
-`vignette_url`, `event_id`, `message`, `raw`.
+`vignette_url`, `event_id`, `message`, `scenario`, `raw`.
 
 Every scalar is `str | None` except `boiler_status` and `is_known` (`bool | None`), and is
 guaranteed to have that type or be `None` — a wrongly-typed value from Netatmo is coerced to `None`
 rather than passed through. A `person` push yields one event per person, or one generic event with `person_id=None` when `persons` is missing, empty or unusable. `raw` is the original
 payload dict **by reference**, as an escape hatch for unmodelled fields.
+
+`scenario` is the scenario a `scenario_play_event` names (`home`, `away`, …), and the one a
+remote control press played.
+
+**Remote control presses (`remote_pressed`).** Netatmo has no event for a press on a Legrand
+NLT remote (`DeviceCategory.remote`). Each press sends two `device_event` pushes with the same
+`sequence_id`: first a `scenario_play_event` on the gateway (`scenario: home` or `away`), then
+the remote's own state, which does not tell which button was pressed. pyatmo keeps the last
+scenario each gateway played on `Home.played_scenarios`; when the remote's state follows under
+the same `sequence_id`, the push is an `EVENT` whose event for the remote has
+`event_type="remote_pressed"` and that `scenario`. A long press sends the same pushes as a short
+one. The same scenario started from the app (`source: netcom`) carries no remote module, so it is
+not a press, and neither is a remote state without a matching scenario.
 
 `WebhookEvent` and `WebhookResult` are `frozen=True` but **not hashable** (`raw`, `touched_ids`,
 `events` are mutable, so `hash()` raises `TypeError`). Compare by value; never use them

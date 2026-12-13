@@ -1530,6 +1530,89 @@ async def test_process_webhook_device_event_scenario_play_surfaces_type(async_ac
     assert len(result.events) == 1
     assert result.events[0].event_type == "scenario_play_event"
     assert result.events[0].module_id == module_id
+    assert result.events[0].scenario == "wake_up"
+
+
+def _scenario_play_payload(sequence_id, scenario, source="zigbee_any"):
+    """Real NLG capture, remapped to the fixture's Legrand gateway."""
+    return {
+        "extra_params": {
+            "modules": [{"id": "12:34:56:80:60:40", "scenario": scenario}],
+            "sequence_id": sequence_id,
+            "source": source,
+            "type": "scenario_play_event",
+        },
+        "push_type": "device_event",
+        "device_id": "12:34:56:80:60:40",
+        "home_id": "91763b24c43d3e344f424e8b",
+    }
+
+
+def _remote_state_payload(sequence_id):
+    """Real NLT capture sent right after its scenario, remapped to the fixture."""
+    return {
+        "extra_params": {
+            "modules": [
+                {
+                    "battery_level": 3300,
+                    "configured": True,
+                    "firmware_revision": 85,
+                    "id": "12:34:56:80:00:c3:69:3c",
+                    "last_seen": 1797118822,
+                    "power_source": "battery",
+                    "reachable": False,
+                    "subtype": "home_away_remote",
+                    "type": "NLT",
+                    "variant": "NLT:remote_control_home_away",
+                },
+            ],
+            "sequence_id": sequence_id,
+            "source": "zigbee_any",
+        },
+        "push_type": "device_event",
+        "device_id": "12:34:56:80:60:40",
+        "home_id": "91763b24c43d3e344f424e8b",
+    }
+
+
+@pytest.mark.parametrize("scenario", ["home", "away"])
+async def test_process_webhook_remote_press_takes_scenario_by_sequence_id(
+    async_account, scenario
+):
+    """The NLT state following its scenario_play_event is a press of that button."""
+    remote_id = "12:34:56:80:00:c3:69:3c"
+
+    await process_webhook(async_account, _scenario_play_payload(5912, scenario))
+    result = await process_webhook(async_account, _remote_state_payload(5912))
+
+    assert result.kind is WebhookKind.EVENT
+    assert result.touched_ids == [remote_id]
+    assert len(result.events) == 1
+    assert result.events[0].event_type == "remote_pressed"
+    assert result.events[0].module_id == remote_id
+    assert result.events[0].scenario == scenario
+
+
+async def test_process_webhook_remote_state_without_its_scenario_is_not_a_press(
+    async_account,
+):
+    """No press without a scenario_play_event under the same sequence_id."""
+    await process_webhook(async_account, _scenario_play_payload(5901, "away", "netcom"))
+    result = await process_webhook(async_account, _remote_state_payload(5912))
+
+    assert result.kind is WebhookKind.STATE
+    assert result.events[0].event_type is None
+    assert result.events[0].scenario is None
+
+
+async def test_process_webhook_scenario_from_app_is_not_a_remote_press(async_account):
+    """A scenario started from the app carries no remote module: no press."""
+    result = await process_webhook(
+        async_account, _scenario_play_payload(5901, "away", "netcom")
+    )
+
+    assert result.kind is WebhookKind.STATE
+    assert [event.event_type for event in result.events] == ["scenario_play_event"]
 
 
 @pytest.mark.usefixtures("async_home")

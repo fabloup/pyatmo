@@ -40,6 +40,9 @@ EVENT_TYPE_TEMPERATURE_VARIATION_EVENT = "temperature_variation_event"
 EVENT_TYPE_MOTOR_DATA_EVENT = "motor_data_event"
 EVENT_TYPE_BOILER_EVENT = "boiler_event"
 EVENT_TYPE_HEATING_POWER_REQUEST_EVENT = "heating_power_request_event"
+EVENT_TYPE_SCENARIO_PLAY_EVENT = "scenario_play_event"
+# Not a Netatmo event type: pyatmo reports a remote control press under it.
+EVENT_TYPE_REMOTE_PRESSED = "remote_pressed"
 
 # device_event energy `event_type`s with a known merge; anything else with a
 # resolved type (e.g. diagnosis_event) is surfaced as an EVENT, unmerged.
@@ -167,6 +170,7 @@ class WebhookEvent:
     vignette_url: str | None = None
     event_id: str | None = None
     message: str | None = None
+    scenario: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -334,18 +338,27 @@ def build_webhook_events(
             or str_or_none(extra.get("event_type"))
             or str_or_none(extra.get("type"))
         )
-        return [
-            WebhookEvent(
-                event_type=modules_event_type,
-                push_type=push_type,
-                home_id=home_id,
-                module_id=str_or_none(module.get("id")),
-                room_id=str_or_none(module.get("room_id")),
-                device_id=device_id,
-                raw=payload,
+        events: list[WebhookEvent] = []
+        for module in modules:
+            module_id = str_or_none(module.get("id"))
+            event_type = modules_event_type
+            scenario = str_or_none(module.get("scenario"))
+            pressed = _remote_press_scenario(home, payload, extra, module_id)
+            if event_type is None and pressed is not None:
+                event_type, scenario = EVENT_TYPE_REMOTE_PRESSED, pressed
+            events.append(
+                WebhookEvent(
+                    event_type=event_type,
+                    push_type=push_type,
+                    home_id=home_id,
+                    module_id=module_id,
+                    room_id=str_or_none(module.get("room_id")),
+                    device_id=device_id,
+                    scenario=scenario,
+                    raw=payload,
+                ),
             )
-            for module in modules
-        ]
+        return events
 
     event_type = (
         str_or_none(payload.get("event_type"))
@@ -476,16 +489,27 @@ async def _process_device_event(
     modules = dict_entries(extra.get("modules"))
 
     if modules:
+        home = account.homes.get(home_id) if home_id else None
+        modules_event_type = str_or_none(extra.get("event_type")) or str_or_none(
+            extra.get("type")
+        )
+        if modules_event_type == EVENT_TYPE_SCENARIO_PLAY_EVENT:
+            _remember_played_scenario(home, payload, extra, modules)
         touched, unresolved = await _merge_device_modules(account, home_id, modules)
         # A module id named in the payload but not present in the home (not
         # merely skipped, e.g. a camera) means the consumer should re-fetch
         # topology.
         refresh_scope = _topology_if_unresolved(unresolved)
+        # A remote press is merged like any module state, and also an event.
+        pressed = modules_event_type is None and any(
+            _remote_press_scenario(home, payload, extra, str_or_none(module.get("id")))
+            for module in modules
+        )
         return WebhookResult(
             home_id,
-            str_or_none(extra.get("event_type")) or str_or_none(extra.get("type")),
+            modules_event_type,
             WEBHOOK_DEVICE_EVENT,
-            WebhookKind.STATE,
+            WebhookKind.EVENT if pressed else WebhookKind.STATE,
             touched_ids=touched,
             refresh_scope=refresh_scope,
         )
@@ -523,6 +547,52 @@ async def _process_device_event(
         )
 
     return WebhookResult(home_id, None, WEBHOOK_DEVICE_EVENT, WebhookKind.UNKNOWN)
+
+
+def _remember_played_scenario(
+    home: Home | None,
+    payload: dict[str, Any],
+    extra: dict[str, Any],
+    modules: list[dict[str, Any]],
+) -> None:
+    """Keep the scenario a gateway just played, keyed by its sequence_id."""
+    device_id = str_or_none(payload.get("device_id"))
+    sequence_id = extra.get("sequence_id")
+    scenario = next(
+        (str_or_none(module.get("scenario")) for module in modules),
+        None,
+    )
+    if home is None or device_id is None or scenario is None:
+        return
+    if not isinstance(sequence_id, int) or isinstance(sequence_id, bool):
+        return
+    home.played_scenarios[device_id] = (sequence_id, scenario)
+
+
+def _remote_press_scenario(
+    home: Home | None,
+    payload: dict[str, Any],
+    extra: dict[str, Any],
+    module_id: str | None,
+) -> str | None:
+    """Return the scenario a remote control press played, or None.
+
+    Netatmo reports a press only as a device_event carrying the remote's own
+    state, which does not tell which button was pressed. The gateway sends the
+    scenario_play_event first, under the same sequence_id; that is where the
+    button comes from. The same scenario started from the app carries no remote
+    module, and a remote entry without a matching scenario is not a press.
+    """
+    if home is None or module_id is None:
+        return None
+    module = home.modules.get(module_id)
+    if getattr(module, "device_category", None) != DeviceCategory.remote:
+        return None
+    device_id = str_or_none(payload.get("device_id"))
+    played = home.played_scenarios.get(device_id) if device_id else None
+    if played is None or played[0] != extra.get("sequence_id"):
+        return None
+    return played[1]
 
 
 def _merge_device_energy_event(

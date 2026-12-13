@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 
+### Added
+
+- Add `DeviceCategory.remote`, used by the Legrand NLT remote control, so
+  consumers can create entities for it (#738).
+- Report a press on a Legrand NLT remote from webhooks: the `device_event`
+  carrying the remote's state becomes an `EVENT` with
+  `event_type="remote_pressed"`, and `WebhookEvent.scenario` tells which button
+  (`home` / `away`), taken from the `scenario_play_event` the gateway sent under
+  the same `sequence_id`. `WebhookEvent.scenario` is also set on
+  `scenario_play_event` (#738).
+
 ### Fixed
 
 - A bare `{"id": ...}` repeat of a room within one `/homestatus` response no longer
